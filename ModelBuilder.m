@@ -14,6 +14,8 @@ classdef ModelBuilder < matlab.mixin.Copyable
 
     properties (Abstract, Dependent)
         parameters (1,:) sym % A vector of the model's symbolic parameters
+        lower_bounds (1,:) double % Lower bounds for parameters
+        upper_bounds (1,:) double % Upper bounds for parameters
     end
   
     properties
@@ -55,11 +57,15 @@ classdef ModelBuilder < matlab.mixin.Copyable
     methods
         function set.W(self, value)
             if self.verbose; fprintf('>> W changed. Invalidating G, H_tensor.\n'); end
+            if isscalar(value), value = ones(size(self.Y_))*value; end
             self.W_ = value;
             self.clear_computed_properties('W');
         end
         function val = get.W(self)
             val = self.W_;
+            if isscalar(val)
+                val = ones(size(self.Y))*val;
+            end
         end
 
         function set.P(self, value)

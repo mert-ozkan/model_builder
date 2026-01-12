@@ -1,9 +1,11 @@
-function G = calculate_gradient(p, J, R, W)
+function G = calculate_gradient(p, nv)
 arguments (Input)
     p (1,:) double {mustBeReal}
-    J (:,:) double {mustBeReal}
-    R (:,:) double {mustBeReal}
-    W (:,:) double {mustBeReal} = ones(size(R))
+    nv.J (:,:) double {mustBeReal}
+    nv.Y (:,:) double {mustBeReal} = []
+    nv.YHat (:,:) double {mustBeReal} = []   
+    nv.R (:,:) double {mustBeReal} = []
+    nv.W (:,:) double {mustBeReal} = 1
 end
 arguments (Output)
     G (:,1) double
@@ -30,21 +32,25 @@ Derivations:
 
 sigma = p(end);
 
-R = R(:);
+if ~(isempty(nv.Y) | isempty(nv.YHat))
+    nv.R = nv.Y - nv.YHat;
+elseif isempty(nv.R)
+    error("Either specify R (residuals) or Y and YHat (data, prediction).");
+end
 
-W2 = W(:).^2; % Weights applied to the SQUARE of residuals
+W2 = nv.W(:).^2; % Weights applied to the SQUARE of residuals
 
-n_sample = numel(R);
+n_sample = numel(nv.R);
 
 % Effective residual for gradient calculation: W^2 * R
-R_eff = W2 .* R;
+R_eff = W2 .* nv.R;
 
 % dNLL/dP
-grad_vs_p_inner = -J' * (R_eff ./ sigma^2);
+grad_vs_p_inner = -nv.J' * (R_eff ./ sigma^2);
 
 % dNLL/dSigma
 % Note: sum(R_eff .* R) is equivalent to sum(W^2 * R^2)
-grad_vs_sigma = -sum(R_eff .* R) / sigma^3 + n_sample/sigma;
+grad_vs_sigma = -sum(R_eff .* nv.R) / sigma^3 + n_sample/sigma;
 
 G = [grad_vs_p_inner; grad_vs_sigma];
 end

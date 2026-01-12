@@ -4,7 +4,7 @@ classdef (Abstract) NLLMinimizer < matlab.mixin.Copyable
     % and weights, but delegates specific math to concrete subclasses.
     
     properties
-        Model (1,1) ModelBuilder % The model to be fitted (ModelBuilder)
+        Model% ModelBuilder % The model to be fitted (ModelBuilder)
     end
 
     properties (Dependent)
@@ -58,11 +58,10 @@ classdef (Abstract) NLLMinimizer < matlab.mixin.Copyable
             
             % 2. Calculate Residuals
             YHat = self.Model.predict(p_inner_est, x_data);
-            R = y_data - YHat;
             W = self.Model.W;
             
             % 3. Estimate Nuisance Parameter (Delegated)
-            nuisance_est = self.estimate_nuisance_parameter(R, YHat, y_data, W);
+            nuisance_est = self.estimate_nuisance_parameter(y_data, YHat, W);
             
             % 4. Combine
             p0 = [p_inner_est, nuisance_est];

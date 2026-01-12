@@ -1,9 +1,11 @@
-function nll = calculate_nll(p, R, W)
+function nll = calculate_nll(p, nv)
 
 arguments (Input)
     p (1,:) double {mustBeReal}
-    R (:,:) double {mustBeReal}
-    W (:,:) double {mustBeReal} = ones(size(R))
+    nv.Y (:,:) double {mustBeReal} = []
+    nv.YHat (:,:) double {mustBeReal} = []   
+    nv.R (:,:) double {mustBeReal} = []
+    nv.W (:,:) double {mustBeReal} = 1
 end
 
 arguments (Output)
@@ -33,8 +35,13 @@ Inputs:
 
 sigma = p(end);
 
+if ~(isempty(nv.Y) | isempty(nv.YHat))
+    nv.R = nv.Y - nv.YHat;
+elseif isempty(nv.R)
+    error("Either specify R (residuals) or Y and YHat (data, prediction).");
+end
 % Apply residual weights
-wR = R(:) .* W(:);
+wR = nv.R(:) .* nv.W(:);
 
 % Compute NLL
 % Note: We sum the log(sigma) term for each data point to keep scaling consistent
