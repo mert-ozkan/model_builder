@@ -8,6 +8,7 @@ n_points = numel(x_data);
 
 % Instantiate Model
 mdl = PowerLawModel();
+mdl.mute();
 
 % Define scenarios
 gaussian_sigmas = [0.1, 0.5, 1.0];
