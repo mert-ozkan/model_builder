@@ -1,11 +1,11 @@
 classdef ModelBuilder < matlab.mixin.Copyable
-    % ModelBuilder is an abstract class that provides a framework for
+    % ModelBuilder is a class that provides a framework for
     % building, fitting, and evaluating symbolic mathematical models.
     % It implements a "compute-on-demand" pattern, where numerical results
     % are calculated only when first requested. Changing core properties
     % automatically invalidates previous calculations.
 
-    properties (Abstract)
+    properties (Abstract, SetAccess = protected)
         formula sym % The main symbolic function for the model
         x sym     % The symbolic independent variable (e.g., 'x')
         y sym     % The symbolic dependent variable (e.g., 'y')
