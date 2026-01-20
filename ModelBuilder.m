@@ -57,14 +57,18 @@ classdef ModelBuilder < matlab.mixin.Copyable
     methods
         function set.W(self, value)
             if self.verbose; fprintf('>> W changed. Invalidating G, H_tensor.\n'); end
-            if isscalar(value), value = ones(size(self.Y_))*value; end
+            if isscalar(value), value = ones(self.n_sample,1)*value; 
+            elseif isempty(value), value = ones(self.n_sample,1); 
+            end
             self.W_ = value;
             self.clear_computed_properties('W');
         end
         function val = get.W(self)
             val = self.W_;
             if isscalar(val)
-                val = ones(size(self.Y))*val;
+                val = ones(self.n_sample,1)*val;
+            elseif isempty(val), 
+                val = ones(self.n_sample,1);
             end
         end
 
@@ -151,7 +155,14 @@ classdef ModelBuilder < matlab.mixin.Copyable
     %======================================================================
     methods
         function n = get.n_sample(self)
-            n = size(self.X_, 1);
+
+            if ~isscalar(self.X_) && isscalar(self.Y_)
+                x = self.X_;
+            else
+                x = self.Y_;
+            end
+            n = size(x, 1);
+            
         end
 
         function n = get.n_param(self)
