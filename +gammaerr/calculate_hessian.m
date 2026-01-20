@@ -39,6 +39,7 @@ end
 k = p(end);
 Y = nv.Y(:);
 YHat = nv.YHat(:);
+YHat(YHat < eps) = eps;
 W = nv.W(:);
 R = Y - YHat;
 n_sample = numel(Y);

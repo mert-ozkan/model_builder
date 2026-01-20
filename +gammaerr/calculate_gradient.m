@@ -9,7 +9,6 @@ end
 arguments (Output)
     G (:,1) double
 end
-
 %{
         CALCULATE_GRADIENT Computes the gradient of the Gamma NLL.
     
@@ -37,6 +36,8 @@ end
 k = p(end);
 Y = nv.Y(:);
 YHat = nv.YHat(:);
+% to prevent divide by 0
+YHat(YHat < eps) = eps;
 W = nv.W(:);
 R = Y - YHat;
 
