@@ -34,7 +34,7 @@ classdef (Abstract) NLLMinimizer < matlab.mixin.Copyable
     methods
         function self = NLLMinimizer(model_instance)
             arguments
-                model_instance (1,1)
+                model_instance
             end
             self.Model = model_instance;
         end
@@ -173,12 +173,12 @@ classdef (Abstract) NLLMinimizer < matlab.mixin.Copyable
             end
             % Helper function to distribute the composite parameter vector 'p'
             % to the inner model and this class's properties.
+            n_inner_params = self.Model.n_param;
             
             if numel(p) ~= self.n_param
                 error('Incorrect number of parameters. Expected %d.', n_inner_params + 1);
             end
-
-            n_inner_params = self.Model.n_param;
+            
             % This assignment triggers the on-demand computation engine
             % within the inner_model if the parameters have changed.
             self.Model.P = p(1:n_inner_params);
