@@ -12,7 +12,7 @@ classdef GammaNLLMinimizer < NLLMinimizer
         end
     end    
     
-    methods (Access = protected)
+    methods
         function val = estimate_nuisance_parameter(self, Y, YHat, W)
 
             arguments
@@ -47,21 +47,23 @@ classdef GammaNLLMinimizer < NLLMinimizer
             Y = self.Model.Y(:);
             YHat = self.Model.YHat(:);
             W = self.Model.W(:);
-            
+            if any(YHat<0)
+                aa
+            end
             nll = gammaerr.calculate_nll(p, Y=Y, YHat=YHat, W=W);
         end
-        
+
         function G = calculate_gradient(self, p)
             J = self.Model.J;
             Y = self.Model.Y(:);
             YHat = self.Model.YHat(:);
             W = self.Model.W(:);
-            
+
             if isempty(J), G = []; return; end
-            
+
             G = gammaerr.calculate_gradient(p, J=J, Y=Y, YHat=YHat, W=W);
         end
-        
+
         function H = calculate_hessian(self, p)
             J = self.Model.J;
             Y = self.Model.Y(:);

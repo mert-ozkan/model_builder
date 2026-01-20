@@ -12,7 +12,7 @@ classdef GaussianNLLMinimizer < NLLMinimizer
         end
     end
     
-    methods (Access = protected)
+    methods
         function val = estimate_nuisance_parameter(self, Y, YHat, W)
 
             arguments
@@ -47,6 +47,7 @@ classdef GaussianNLLMinimizer < NLLMinimizer
             if isempty(J), G = []; return; end
             
             G = gausserr.calculate_gradient(p, J=J, R=R, W=W);
+
         end
         
         function H = calculate_hessian(self, p)

@@ -187,7 +187,7 @@ classdef (Abstract) NLLMinimizer < matlab.mixin.Copyable
     end
     
     % --- Abstract Methods ---
-    methods (Abstract, Access = protected)
+    methods (Abstract)
         val = estimate_nuisance_parameter(self, R, YHat, Y, W)
         [lb, ub] = get_nuisance_bounds(self, Y)
         
