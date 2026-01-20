@@ -98,6 +98,7 @@ classdef ModelBuilder < matlab.mixin.Copyable
         function val = get.Y(self)
             val = self.Y_;
         end
+       
     end
 
     %======================================================================
@@ -264,7 +265,7 @@ classdef ModelBuilder < matlab.mixin.Copyable
             % 1. Predict the clean signal using the model's formula
             y_clean = self.predict(p, x_vals);
             
-            % 2. Generate Gaussian noise with the specified sigma
+            % 2. Generate Gaussian noise with the specified sigma - change
             noise = randn(size(y_clean)) * sigma;
             
             % 3. Add the noise to the clean signal
@@ -272,10 +273,10 @@ classdef ModelBuilder < matlab.mixin.Copyable
         end
 
         function solve_jacobian(self)
-            if self.verbose; 
+            if self.verbose 
                 fprintf('Solving symbolic jacobian_...\n'); end
             tStart = tic;
-            self.jacobian_ = self.solve_jacobian_(self.formula, self.parameters);
+            self.jacobian_ = self.solve_jacobian_(self.formula, self.parameters(:).');
             if self.verbose; fprintf('\tDone. Elapsed time is %.4f seconds.\n', toc(tStart)); end
         end
 
@@ -306,11 +307,12 @@ classdef ModelBuilder < matlab.mixin.Copyable
         function solve_hessian(self)
             if self.verbose; fprintf('Solving symbolic hessian_...\n'); end
             tStart = tic;
-            self.hessian_ = self.solve_jacobian_(self.jacobian, self.parameters);
+            self.hessian_ = self.solve_jacobian_(self.jacobian, self.parameters(:).');
             if self.verbose; fprintf('\tDone. Elapsed time is %.4f seconds.\n', toc(tStart)); end
         end
 
         function compute_hessian(self)
+            
             if self.verbose; fprintf('Computing H_tensor_...\n'); end
             tStart = tic;
             if isempty(self.R) || isempty(self.J)
@@ -327,6 +329,7 @@ classdef ModelBuilder < matlab.mixin.Copyable
                 self.H_tensor_ = reshape(H_tensor, [self.n_sample, self.n_param, self.n_param]);
             end
             if self.verbose; fprintf('\tDone. Elapsed time is %.4f seconds.\n', toc(tStart)); end
+
         end      
 
         
@@ -439,7 +442,7 @@ classdef ModelBuilder < matlab.mixin.Copyable
             % x must always be input separately to be subtracted out for
             % the scalar terms
             if all_but_some_terms_hasX 
-                isX = cellfun(@(inp) all(has(inp,'x')), input_order);
+                isX = cellfun(@(inp) all(has(inp(:),'x')), input_order);
                 
                 y = y - input_values{isX};
             end
