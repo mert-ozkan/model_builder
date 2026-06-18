@@ -1,13 +1,13 @@
 function G = calculate_gradient(p, nv)
 arguments (Input)
-    p (1,:) double {mustBeReal}
-    nv.J (:,:) double {mustBeReal}
-    nv.Y (:,:) double {mustBeReal, mustBeNonnegative}
-    nv.YHat (:,:) double {mustBeReal, mustBeNonnegative}
-    nv.W (:,:) double {mustBeReal} = 1
+    p (1,:) {mustBeReal}
+    nv.J (:,:) {mustBeReal}
+    nv.Y (:,:) {mustBeReal, mustBeNonnegative}
+    nv.YHat (:,:) {mustBeReal, mustBeNonnegative}
+    nv.W (:,:) {mustBeReal} = 1
 end
 arguments (Output)
-    G (:,1) double
+    G (:,1)
 end
 %{
         CALCULATE_GRADIENT Computes the gradient of the Gamma NLL.
