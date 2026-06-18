@@ -252,7 +252,7 @@ classdef ModelBuilder < matlab.mixin.Copyable
             if self.verbose; fprintf('\tDone. Elapsed time is %.4f seconds.\n', toc(tStart)); end
         end
 
-        function y_sim = simulate(self, p, sigma, x_vals)
+        function y_sim = simulate(self, p, sigma, x_vals, distribution)
             % Simulates data from the model with added Gaussian noise.
             % This method does not alter the state of the object.
             arguments
@@ -260,16 +260,25 @@ classdef ModelBuilder < matlab.mixin.Copyable
                 p (1,:) double % The parameter values to use for simulation
                 sigma (1,1) double % The standard deviation of the noise
                 x_vals (:,1) double % The x-values to simulate at
+                distribution = 'gaussian' % 'gamma'
             end
             
             % 1. Predict the clean signal using the model's formula
             y_clean = self.predict(p, x_vals);
             
             % 2. Generate Gaussian noise with the specified sigma - change
-            noise = randn(size(y_clean)) * sigma;
+            switch distribution
+                case {'gauss', 'gaussian', 'normal'}
+                    noise = randn(size(y_clean)) * sigma;
+                    % 3. Add the noise to the clean signal
+                    y_sim = y_clean + noise;
+                case {'gamma'}
+
+                    y_sim = gamrnd(sigma, y_clean./sigma);
+
+            end
             
-            % 3. Add the noise to the clean signal
-            y_sim = y_clean + noise;
+            
         end
 
         function solve_jacobian(self)

@@ -1,7 +1,7 @@
 classdef PowerLawModel < ModelBuilder
     % PowerLawModel implements y = a * x^(-b) + c
     
-    properties
+    properties (SetAccess = protected)
         % Abstract property implementation
         formula 
         x 
