@@ -5,12 +5,11 @@ classdef ModelBuilder < matlab.mixin.Copyable
     % are calculated only when first requested. Changing core properties
     % automatically invalidates previous calculations.
 
-    properties (Abstract, SetAccess = protected)
+    properties (SetAccess = protected, SetObservable)
         formula sym % The main symbolic function for the model
     end
 
     properties (Abstract, Dependent)
-        parameters (1,:) sym % A vector of the model's symbolic parameters
         lower_bounds (1,:) double % Lower bounds for parameters
         upper_bounds (1,:) double % Upper bounds for parameters
     end
@@ -18,6 +17,7 @@ classdef ModelBuilder < matlab.mixin.Copyable
     properties
         verbose (1,1) logical = true % Controls whether status messages are displayed
         useGPU (1,1) logical = false
+        cache (1,1) logical = false % cache the model for better memory use
         x sym = sym('x')    % The symbolic independent variable (e.g., 'x')
         y sym = sym('y')    % The symbolic dependent variable (e.g., 'y')
         y_hat = sym('y_hat') % Symbolic representation of the model's prediction
@@ -25,7 +25,7 @@ classdef ModelBuilder < matlab.mixin.Copyable
 
     properties (SetAccess = protected)
         % --- Hidden Storage Properties ---
-        W_ (:, :) = 1
+        W_ (:, :) {mustBeLessThanOrEqual(W_, 1), mustBeGreaterThanOrEqual(W_, 0)} = 1
         P_ (1, :) = []
         X_ (:, 1) = []
         Y_ (:, :) = []
@@ -40,17 +40,23 @@ classdef ModelBuilder < matlab.mixin.Copyable
 
     end
 
-    properties (Dependent)
+    properties (Dependent, SetAccess=protected)
+        parameters 
+
         % --- Public-Facing Properties with On-Demand Computation ---
-        W, P, X, Y % weights, parameters, x_data, y_data
+        X, Y % x_data, y_data
+        W, P % weights, parameters
         jacobian, hessian
         YHat, J, H_tensor % y_hat, jacobian matrix, hessian matrrix before summation
         G % gradient
 
         % --- Other Derived Properties ---
-        n_param, n_sample, n_observation, sample_size
+        n_param
+        n_sample 
+        n_observation
+        data_size
         H, R, wR, SSR % hessian matrix, residuals, weighted residuals, ssr
-        R_
+        R_, wR_
         null_model
         NULL_
     end
@@ -62,42 +68,108 @@ classdef ModelBuilder < matlab.mixin.Copyable
         jacobian_func_ function_handle
         hessian_func_ function_handle
         null_vec_ = sym('null') % to preserve the shape of hessian and jacobian tensors
+        data_size_ double {mustBeInteger, mustBePositive}
+        n_param_ double {mustBeInteger, mustBePositive}
+        
+    end
 
+    properties (Constant, Access = protected)
+
+        data_order_ = {'X', 'Y', 'P', 'YHat', 'W', 'G', 'J', 'H_tensor'}
 
     end
 
+    %======================================================================
+    % INIT METHODS
+    %======================================================================
+    methods
+
+        function self = ModelBuilder(fml, pv)
+
+            arguments
+
+                fml sym = []
+                
+                pv.cache (1,1) logical = false
+                pv.useGPU (1,1) logical = false
+                pv.verbose (1,1) logical = false
+                pv.data_size {mustBeInteger, mustBePositive} % size of Y matrix
+                pv.n_param {mustBeInteger, mustBePositive}
+
+            end
+
+            self.useGPU = pv.useGPU;
+            self.cache = pv.cache;
+            self.verbose = pv.verbose;
+            
+            if isfield(pv, 'data_size')
+                self.data_size_ = pv.data_size;
+            end
+
+            if isfield(pv, 'n_param')
+                self.n_param_ = pv.n_param;
+            end
+
+            % Add listener to solve subclass model after initiation
+            addlistener(self, 'formula', 'PostSet', @self.solve);
+
+            if ~isempty(fml)
+
+                self.formula = fml;
+
+            end
+
+        end
+
+    end
     %======================================================================
     % SET/GET METHODS: CORE DATA
     %======================================================================
     methods
         function set.W(self, value)
-            self.set_data_prop_('W', value);
+            
+            if isempty(value), value = 1; end
+            if isscalar(value), value = ones(self.n_sample,1)*value; end
+            self.W_ = self.convertIfGPU_(value);
+
         end
+
         function val = get.W(self)
             val = self.convertIfGPU_(self.W_, toGPU=false);
         end
 
         function set.P(self, value)
-            self.set_data_prop_('P', value);
+            if isempty(value) && ~isempty(self.n_param_)
+                value = nan(1,self.n_param_);
+            end
+            self.P_ = self.convertIfGPU_(value);
         end
+
         function val = get.P(self)
             val = self.convertIfGPU_(self.P_, toGPU=false);
         end
 
         function set.X(self, value)
-            self.set_data_prop_('X', value);
+            if isempty(value) && ~isempty(self.n_sample_)
+                value = nan(self.n_sample_,1);
+            end
+            self.X_ = self.convertIfGPU_(value);
         end
+
         function val = get.X(self)
             val = self.convertIfGPU_(self.X_, toGPU=false);
         end
 
         function set.Y(self, value)
-            self.set_data_prop_('Y', value);
+            if isempty(value) && ~isempty(self.data_size_)
+                value = nan(self.data_size_);
+            end
+            self.Y_ = self.convertIfGPU_(value);
         end
 
         function val = get.Y(self)
             val = self.convertIfGPU_(self.Y_, toGPU=false);
-        end
+        end        
 
     end
 
@@ -106,6 +178,12 @@ classdef ModelBuilder < matlab.mixin.Copyable
     %======================================================================
     methods
         % --- Symbolically Computed Properties ---
+        function p = get.parameters(self)
+            % Order: [a, b, c]
+            p = setdiff(symvar(self.formula), [self.x, self.y, self.y_hat]);
+
+        end
+
         function val = get.jacobian(self)
             if isempty(self.jacobian_)
                 self.solve_jacobian();
@@ -130,11 +208,19 @@ classdef ModelBuilder < matlab.mixin.Copyable
 
         % --- Numerically Computed Properties ---
         function val = get.YHat(self)
-            if isempty(self.YHat_)
-                self.YHat_ = self.predict();
+            if isempty(self.YHat_) || all(isnan(self.YHat_))
+                self.YHat = self.predict();
             end
             % convert to cpu if useGPU
             val = self.convertIfGPU_(self.YHat_, toGPU=false);
+        end
+
+        function set.YHat(self, value)
+            if isempty(value) && ~isempty(self.data_size_)
+                value = nan(self.data_size_);
+            end
+            % convert to cpu if useGPU
+            self.YHat_ = self.convertIfGPU_(value, toGPU=false);
         end
 
         function val = get.J(self)
@@ -144,6 +230,14 @@ classdef ModelBuilder < matlab.mixin.Copyable
             val = self.convertIfGPU_(self.J_, toGPU=false);
         end
 
+        function set.J(self, value)
+            if isempty(value) && ~isempty(self.data_size_) && ~isempty(self.n_param_)
+                value = nan(self.data_size_(1), self.n_param_);
+            end
+            % convert to cpu if useGPU
+            self.J_ = self.convertIfGPU_(value);
+        end
+
         function val = get.G(self)
             if isempty(self.G_)
                 self.compute_gradient();
@@ -151,11 +245,27 @@ classdef ModelBuilder < matlab.mixin.Copyable
             val = self.convertIfGPU_(self.G_, toGPU=false);
         end
 
+        function set.G(self, value)
+            if isempty(value) && ~isempty(self.data_size_) && ~isempty(self.n_param_)
+                value = nan(self.data_size_(1), self.n_param_);
+            end
+            % convert to cpu if useGPU
+            self.G_ = self.convertIfGPU_(value);
+        end
+
         function val = get.H_tensor(self)
             if isempty(self.H_tensor_)
                 self.compute_hessian();
             end
             val = self.convertIfGPU_(self.H_tensor_, toGPU=false);
+        end
+
+        function set.H_tensor(self, value)
+            if isempty(value) && ~isempty(self.data_size_) && ~isempty(self.n_param_)
+                value = nan(self.data_size_(1), self.n_param_, self.n_param_);
+            end
+            % convert to cpu if useGPU
+            self.H_tensor_ = self.convertIfGPU_(value);
         end
 
         function mdl = get.null_model(self)
@@ -192,15 +302,31 @@ classdef ModelBuilder < matlab.mixin.Copyable
             end
 
             if self.useGPU ~= val
+
                 self.useGPU = val;
                 % must re-store values to convert to or from gpuArrays
-                args = cellfun(@(field) {field, self.(field)}, ...
-                    {'Y', 'X', 'P', 'W'}, 'UniformOutput', false);
-                args = [args{:}];
-                self.set_data_prop_(args{:}, force=true);
-                % force = true to run even if useGPU=false
+                data_args =  {'X', 'Y', 'P', 'W'};
+                n_args = numel(data_args);
+                args = {};
+                for ii =1:n_args
+
+                    argN = data_args{ii};
+                    valN = self.(argN);
+                    if ~isempty(valN)
+                        args{end+1} = argN;
+                        args{end+1} = valN;
+                    end
+                end
+                self.set(args{:}, recompute = true);
 
             end
+
+        end
+
+        function set.data_size_(self, val)
+
+            if isscalar(val), val = [val, 1]; end
+            self.data_size_ = val;
 
         end
 
@@ -211,19 +337,41 @@ classdef ModelBuilder < matlab.mixin.Copyable
     %======================================================================
     methods
         function n = get.n_sample(self)
-            n = size(self.X_, 1);  % check what to do when using weights
+            if ~isempty(self.data_size_)
+                n = self.data_size_(1);
+            else
+                n = size(self.X_, 1);  % check what to do when using weights
+            end
         end
 
-        function n = get.sample_size(self)
-            n = numel(self.Y_);
+        function n = get.data_size(self)
+
+            if ~isempty(self.data_size_)
+                n = self.data_size_;
+            else
+                n = numel(self.Y_);
+            end
+
         end
 
         function n = get.n_param(self)
-            n = numel(self.parameters);
+
+            if ~isempty(self.n_param_)
+                n = self.n_param_;
+            else
+                n = numel(self.parameters);
+            end
+
         end
 
         function n = get.n_observation(self)
-            n = size(self.Y_, 2);
+            
+            if ~isempty(self.data_size_)
+                n = self.data_size_(2);
+            else
+                n = size(self.Y_, 2);  % check what to do when using weights
+            end
+
         end
 
         function R = get.R(self)
@@ -232,17 +380,16 @@ classdef ModelBuilder < matlab.mixin.Copyable
 
         function R = get.R_(self)
 
-            if isempty(self.YHat) || isempty(self.Y)
-                R = []; return;
-            end
             R =  self.Y_ - self.YHat_;
 
         end
 
         function R = get.wR(self)
+            R = self.convertIfGPU_(self.wR_, toGPU=false);
+        end
 
-            if isempty(self.YHat) || isempty(self.Y); R = []; return; end
-            if isempty(self.W_), self.W = 1; end
+        function R = get.wR_(self)
+            
             R = self.W_ .* self.R_;
 
         end
@@ -265,19 +412,162 @@ classdef ModelBuilder < matlab.mixin.Copyable
     % CORE COMPUTATION METHODS
     %======================================================================
     methods
-        function compute(self, varargin)
+
+        function set(self, pv)
+
+            % set data properties
+            % depending on what property is set, it automatically deletes
+            % or recomputes relevant properties
+            %
+            % if integrity = true, it deletes all associated data and
+            % recomputes all dependent data if P, X and Y exist\
+            %   else, changes are standalone 
+            % 1. Clear Y if X changed,            
+            % 2. Reset W=1 if X changed
+            % 3. Recompute YHat if X or P changed
+            % 4. Recompute J, G, H_tensor if X, Y, P, or W changed            
+ 
+            arguments
+                self
+                
+                pv.X {mustBeNonempty}
+                pv.Y {mustBeNonempty}
+                pv.P {mustBeNonempty}
+                pv.W {mustBeNonempty}
+
+                % pv.lb
+                % pv.ub
+                pv.integrity (1,1) logical = true
+                pv.recompute (1,1) logical = false
+            
+            end
+
+            assert(~isfield(pv, 'Y') || (isfield(pv, 'X') || ~isempty(self.X_)), ...
+                'To set Y, MUST PROVIDE X.');
+
+            assert(~pv.recompute || pv.integrity, ...
+                ['Calling `set(...)` or `clear(...)`, `integrity` ' ...
+                'must be `true` if `recompute` is `true`!'])
+
+            props = rmfield(pv,{'integrity', 'recompute'});
+            
+            % set props
+            props = self.order_data_props_(props);
+            prop_names = fieldnames(props);
+            for propN = prop_names(:)'
+                self.(propN{:}) = props.(propN{:});
+            end    
+
+            % post clean-up
+            [props2clear, props2recomp] = self.chain_property_changes_(prop_names{:});
+
+            % clear downstream props
+            if pv.integrity
+                props2clear = [props2clear, props2recomp];
+            else
+                props2clear = props2recomp;             
+            end
+            self.clear(props2clear{:}, integrity=false, recompute = false);
+
+            % only recomp if X, P and Y exist, else clear
+            if pv.recompute
+                props2recomp = self.order_data_props_(props2recomp);
+                self.compute(props2recomp{:});
+            end
+
+        end
+
+        function clear(self, props, pv)
+
+            % if integrity = true, it deletes all associated data and
+            % recomputes all dependent data if P, X and Y exist
+
+            arguments
+                self 
+            end
+
+            arguments (Repeating)
+                props char {mustBeMember(props, {'X', 'Y', 'W', 'YHat', 'G', 'J', 'H_tensor'})}
+            end
+
+            arguments                
+            
+                pv.integrity (1,1) logical = true
+                pv.recompute (1,1) logical = false % force recomputes computed props, if true, it only clears
+            
+            end
+
+            assert(~pv.recompute || pv.integrity, ...
+                ['Calling `set(...)` or `clear(...)`, `integrity` ' ...
+                'must be `true` if `recompute` is `true`!'])
+            
+            % clear and recomp downstream props
+            [props2clear, props2recomp] = self.chain_property_changes_(props{:});
+            if pv.integrity % do not clear related data if requested not to
+                props2clear = [props, props2clear, props2recomp];
+            else
+                props2clear = [props, props2recomp]; % always clear computed data               
+            end   
+
+            props2clear = self.order_data_props_(props2clear);
+            for propN = props2clear(:)'
+                self.(propN{:}) = [];
+            end    
+
+            if pv.recompute
+                props2recomp = self.order_data_props_(props2recomp);
+                self.compute(props2recomp{:});
+            end
+            
+        end
+
+        function allocate(self,pv)
+
+            arguments
+                self
+                pv.data_size
+                pv.n_param
+            end
+
+            if isfield(pv, 'data_size')
+                self.data_size_ = pv.data_size;
+            end
+
+            if isfield(pv, 'n_param')
+                self.n_param_ = pv.n_param;
+            end
+
+        end
+
+        function solve(self, ~, ~)
+
+            self.solve_model();
+            self.solve_jacobian();
+            self.solve_hessian();
+
+        end
+
+        function compute(self, data_prop)
             % Computes specified numerical outputs, or all by default.
             % SYNTAX:
             %   compute(self)              % Computes all outputs
             %   compute(self, 'YHat', 'J') % Computes YHat and Jacobian
 
-            if isempty(varargin)
+            arguments
+                self
+            end
+
+            arguments (Repeating)
+                data_prop string {mustBeMember(data_prop, {'YHat', 'G', 'J', 'H_tensor', 'H'})}
+            end
+
+            if isempty(data_prop)
                 % Default to all if no specific properties are requested
-                toCompute = ["YHat", "J", "G", "H_tensor"];
+                toCompute = ["YHat", "G", "J", "H_tensor"];
             else
-                toCompute = strings(size(varargin));
-                for i = 1:numel(varargin)
-                    toCompute(i) = validatestring(varargin{i}, ...
+                toCompute = strings(size(data_prop));
+                for i = 1:numel(data_prop)
+                    toCompute(i) = validatestring(data_prop{i}, ...
                         {'YHat', 'J', 'G', 'H_tensor'}, 'compute', 'property to compute');
                 end
             end
@@ -310,13 +600,18 @@ classdef ModelBuilder < matlab.mixin.Copyable
             x_data = self.convertIfGPU_(pv.X);
 
             if isempty(P) || isempty(x_data)
-                
-		self.YHat_ = []; YHat = [];
+                if ~isempty(self.n_param_) && ~isempty(self.data_size_)
+                    value = nan(self.data_size_);
+                else
+                    value = [];
+                end
+        		self.YHat_ = self.convertIfGPU_(value); 
+                YHat = value;
                 if self.verbose; fprintf('\tCannot compute: P or X is empty.\n'); end
                 return;
 
             end
-            YHat = self.model_func_(P, x_data);            
+            YHat = self.model_func_(P, x_data);
             YHat = self.convertIfGPU_(YHat, toGPU=false);
             if self.verbose; fprintf('\tDone. Elapsed time is %.4f seconds.\n', toc(tStart)); end
         end
@@ -333,7 +628,7 @@ classdef ModelBuilder < matlab.mixin.Copyable
             end
             
             % 1. Predict the clean signal using the model's formula
-            y_clean = self.predict(p, x_vals);
+            y_clean = self.predict(p, X = x_vals);
             
             % 2. Generate Gaussian noise with the specified sigma - change
             switch distribution
@@ -347,7 +642,7 @@ classdef ModelBuilder < matlab.mixin.Copyable
 
             end    
         end
-	function [expr, input_order] = stabilize_expression_(self, expr, addNull)
+    	function [expr, input_order] = stabilize_expression_(self, expr, addNull)
 
             arguments
                 self
@@ -355,7 +650,7 @@ classdef ModelBuilder < matlab.mixin.Copyable
                 addNull = false
             end
             % if expr is a matrix and it contains x in some elements
-            % but not all null_vec_ must be added to the terms to ensure
+            % but not all, null_vec_ must be added to the terms to ensure
             % shape of the ouput later is consistent
             input_order = {self.parameters, self.x};
             hasX = has(expr, self.x);
@@ -370,18 +665,17 @@ classdef ModelBuilder < matlab.mixin.Copyable
 
         function solve_model(self)
 
-            self.model_func_ = self.expr2func_(self.model, ...
+            self.model_func_ = self.expr2func_(self.formula, ...
                 {self.parameters, self.x});
 
-        end
-	
+        end	
 
         function solve_jacobian(self)
             if self.verbose
                 fprintf('Solving symbolic jacobian_...\n');
             end
             tStart = tic;
-            j = self.solve_jacobian_(self.model, self.parameters);
+            j = self.solve_jacobian_(self.formula, self.parameters);
             [self.jacobian_, input_order] = self.stabilize_expression_(j, ...
                 true);% last argument is addNull
             % Create matlab function
@@ -395,7 +689,8 @@ classdef ModelBuilder < matlab.mixin.Copyable
             if self.verbose; fprintf('Computing J_...\n'); end
             tStart = tic;
             if isempty(self.X_) || isempty(self.P_)
-                self.J_ = self.convertIfGPU_([]);
+
+                self.J = [];
                 if self.verbose; fprintf('\tCannot compute: P or X is empty.\n'); end
                 return;
             end
@@ -403,7 +698,7 @@ classdef ModelBuilder < matlab.mixin.Copyable
             if nargin(self.jacobian_func_) == 3
                 inputs = [inputs, self.NULL_];
             end
-            self.J_ = self.jacobian_func_(inputs{:});
+            self.J = self.jacobian_func_(inputs{:});
             if self.verbose; fprintf('\tDone. Elapsed time is %.4f seconds.\n', toc(tStart)); end
         end
 
@@ -416,14 +711,14 @@ classdef ModelBuilder < matlab.mixin.Copyable
 
             end
             % If no residuals, cannot compute gradient
-            if isempty(self.R_)
-                self.G_ = self.convertIfGPU_([]);
+            if isempty(self.Y_)
+                self.G = [];
                 if self.verbose
                     fprintf('\tCannot compute: R or J is empty.\n');
                 end
                 return;
             end
-            self.G_ = 2 .* self.J_' * (self.W_ .* self.R_);
+            self.G = 2 .* self.J_' * (self.W_ .* self.R_);
             if self.verbose; fprintf('\tDone. Elapsed time is %.4f seconds.\n', toc(tStart)); end
         end
 
@@ -438,8 +733,6 @@ classdef ModelBuilder < matlab.mixin.Copyable
 
         function compute_hessian(self)
             if self.verbose; fprintf('Computing H_raw_...\n'); end
-            n_samp = self.convertIfGPU_(self.n_sample);
-            n_params = self.convertIfGPU_(self.n_param);
             tStart = tic;
             if isempty(self.J_) % compute Jacobian first
 
@@ -448,7 +741,7 @@ classdef ModelBuilder < matlab.mixin.Copyable
             end
 
             if isempty(self.R_)
-                self.H_tensor_ = self.convertIfGPU_([]);
+                self.H_tensor = [];
                 if self.verbose; fprintf('\tCannot compute: R is empty.\n'); end
                 return;
             end
@@ -457,10 +750,10 @@ classdef ModelBuilder < matlab.mixin.Copyable
             if nargin(self.hessian_func_) == 3
                 inputs = [inputs, self.NULL_];
             end            
-	    self.H_tensor_ = self.hessian_func_(inputs{:});
-	    if self.verbose; fprintf('\tDone. Elapsed time is %.4f seconds.\n', toc(tStart)); end
+	    self.H_tensor = self.hessian_func_(inputs{:});
+	    if self.verbose
+            fprintf('\tDone. Elapsed time is %.4f seconds.\n', toc(tStart)); end
         end      
-
         
     end
 
@@ -488,15 +781,12 @@ classdef ModelBuilder < matlab.mixin.Copyable
                 self
                 pv.toggle (1,1) logical = false
             end
-            if pv.toggle
-                self.verbose = ~self.verbose;
-            else
-                self.verbose = true;
-            end
-            if self.verbose; fprintf('Verbose mode is ON.\n'); else; fprintf('Verbose mode is OFF.\n'); end
+            if pv.toggle || ~self.unmute
+                self.mute(toggle=pv.toggle);
+            end            
         end
 
-        function arr_out = convertIfGPU_(self, arr, pv)
+        function arr = convertIfGPU_(self, arr, pv)
             arguments (Input)
                 self
             end
@@ -513,19 +803,23 @@ classdef ModelBuilder < matlab.mixin.Copyable
             end
 
             arguments (Output, Repeating)
-                arr_out
+                arr
             end
 
-            if ~self.useGPU && ~pv.force, arr_out = arr; return; end
-
+            if ~self.useGPU && ~pv.force, return; end
+            
             if pv.toGPU
+
                 func = @(x) gpuArray(x);
+
             else
+
                 func = @(x) gather(x);
+
             end
 
-            arr_out = cellfun(@(x) func(x), arr, UniformOutput=false);
-
+            isGPU = cellfun(@(x) isa(x, 'gpuArray'), arr);
+            arr(isGPU~=pv.toGPU)= cellfun(@(x) func(x), arr(isGPU~=pv.toGPU), UniformOutput=false);
 
         end
     end
@@ -535,66 +829,17 @@ classdef ModelBuilder < matlab.mixin.Copyable
     %======================================================================
     methods (Access = protected)        
 
-        function clear_computed_properties(self, source_prop)
-            % Invalidates downstream calculations when a core property changes.
-            switch source_prop
-                case {'Y', 'X'}
+        function ordered_props = order_data_props_(self, props)
 
-                    cleared_props = {'P', 'YHat', 'J', 'H_tensor', 'G', 'W'};
-                    if isprop(self,{"lower_bounds_"})
-
-                        cleared_props = [cleared_props, {'lower_bounds', 'upper_bounds'}];
-
-                    end
-
-                case 'P'
-
-                    cleared_props = {'YHat', 'J', 'H_tensor', 'G'};
-
-                case 'W'
-
-                    cleared_props = {'H_tensor', 'G'};
-
-                otherwise
-
-                    error("The property `%s` is not associated with a computed property.", source_prop);
-
+            props_struct = [];
+            if isstruct(props)
+                props_struct = props;
+                props = fieldnames(props);
             end
 
-            for ii = 1:numel(cleared_props)
-
-                self.([cleared_props{ii},'_']) = [];
-
-            end
-
-            if self.verbose
-                fprintf("Reset %s.\n", join(string(cleared_props),', '));
-            end
-        end
-
-        function set_data_prop_(self, prop_name, value, pv)
-
-
-            arguments
-                self
-            end
-
-            arguments (Repeating)
-                prop_name %char
-                value %{mustBeNumeric}
-            end
-
-            arguments
-                pv.toGPU = self.useGPU
-                pv.force = false; % in case useGPU toggled
-            end
-            n_props = numel(prop_name);
-            for ii = 1:n_props
-                stored_name = sprintf("%s_",prop_name{ii});
-                self.(stored_name) = self.convertIfGPU_(value{ii}, ...
-                    toGPU = pv.toGPU, force=pv.force);
-                if self.verbose; fprintf('\t %s changed.\n', prop_name{ii}); end
-                self.clear_computed_properties(prop_name{ii});
+            ordered_props = intersect(self.data_order_,props, 'stable');
+            if ~isempty(props_struct)
+                ordered_props = orderfields(props_struct, ordered_props);
             end
 
         end
@@ -688,6 +933,59 @@ classdef ModelBuilder < matlab.mixin.Copyable
             end
         end
 
+        function [props2clear, props2recomp] = chain_property_changes_(prop)
+            % Setting a data property cascades downstream changes. This
+            % method returns a comprehensive list of props to be cleared or
+            % be recomputed
+
+            arguments (Repeating)
+                prop char
+            end
+            
+            [props2clear, props2recomp] = deal({});
+            if ismember('X', prop)
+                props2clear = [props2clear, 'Y', 'W'];
+                props2recomp = [props2recomp, 'YHat', 'G', 'J', 'H_tensor'];
+            end
+
+            if ismember('Y', prop)
+                props2clear(strcmp(props2clear,'Y')) = [];
+                props2recomp = [props2recomp,'G', 'J', 'H_tensor'];
+            end            
+
+            if ismember('P', prop)
+                props2clear(strcmp(props2clear,'P')) = [];
+                props2recomp = [props2recomp, 'YHat', 'G', 'J', 'H_tensor'];
+            end
+
+            if ismember('W', prop)
+                props2clear(strcmp(props2clear,'W')) = [];
+                props2recomp = [props2recomp, 'G', 'J', 'H_tensor'];
+            end
+
+            if ismember('YHat', prop)
+                props2clear(strcmp(props2clear,'YHat')) = [];
+                props2recomp = [props2recomp, 'YHat', 'G', 'J', 'H_tensor'];
+            end
+
+            if ismember('G', prop)
+                props2clear(strcmp(props2clear,'G')) = [];
+                props2recomp = [props2recomp, 'G', 'J', 'H_tensor'];
+            end
+
+            if ismember('J', prop)
+                props2clear(strcmp(props2clear,'J')) = [];
+                props2recomp = [props2recomp, 'J', 'H_tensor'];
+            end
+
+            if any(ismember(prop, {'H','H_tensor'}))
+                props2clear(strcmp(props2clear,'H_tensor')) = [];
+                props2recomp = [props2recomp, 'H_tensor'];
+            end
+            
+            props2recomp = unique(props2recomp, 'stable');
+
+        end
         % Misc
         function [y_interp, x_interp] = interpolate_breaks_(y, x)
 
@@ -697,7 +995,9 @@ classdef ModelBuilder < matlab.mixin.Copyable
             y_interp = interp1(x, y, x_interp, 'linear');
 
         end
+
     end
+
 end
 
 %% LOCAL HELPER FUNCTIONS
@@ -786,8 +1086,6 @@ function func_str = edit_sparse_expr_(func_str, batch_var)
         
         % The New Code: reshape(values, N, m, n)
         % This creates an N x 2 x 2 array.
-        new_code = sprintf('reshape(%s, numel(%s), %s*%s)', ...
-                           val_expr, batch_var, m_lit, n_lit);
 
         new_code = sprintf('sparse(reshape(%s, numel(%s), %s*%s))', ...
                            val_expr, batch_var, m_lit, n_lit);
@@ -796,4 +1094,5 @@ function func_str = edit_sparse_expr_(func_str, batch_var)
         func_str = [func_str(1:start_idx-1), ...
                     new_code, ...
                     func_str(end_idx+1:end)];
+    end
 end

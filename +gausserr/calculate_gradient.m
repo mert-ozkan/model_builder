@@ -1,14 +1,14 @@
 function G = calculate_gradient(p, nv)
 arguments (Input)
-    p (1,:) double {mustBeReal}
-    nv.J (:,:) double {mustBeReal}
-    nv.Y (:,:) double {mustBeReal} = []
-    nv.YHat (:,:) double {mustBeReal} = []   
-    nv.R (:,:) double {mustBeReal} = []
-    nv.W (:,:) double {mustBeReal} = 1
+    p (1,:) {mustBeReal}
+    nv.J (:,:) {mustBeReal}
+    nv.Y (:,:) {mustBeReal} = []
+    nv.YHat (:,:) {mustBeReal} = []   
+    nv.R (:,:) {mustBeReal} = []
+    nv.W (:,:) {mustBeReal} = 1
 end
 arguments (Output)
-    G (:,1) double
+    G (:,1)
 end
 
 %{

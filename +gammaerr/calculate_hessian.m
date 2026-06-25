@@ -1,16 +1,15 @@
 function H = calculate_hessian(p, nv)
 arguments (Input)
-    p (1,:) double {mustBeReal}
-    nv.J (:,:) double {mustBeReal}
-    nv.H_tensor (:,:,:) double {mustBeReal}
-    nv.Y (:,:) double {mustBeReal, mustBeNonnegative}
-    nv.YHat (:,:) double {mustBeReal, mustBeNonnegative}
-    nv.W (:,:) double {mustBeReal} = 1
+    p (1,:) {mustBeReal}
+    nv.J (:,:) {mustBeReal}
+    nv.H_tensor (:,:,:) {mustBeReal}
+    nv.Y (:,:) {mustBeReal, mustBeNonnegative}
+    nv.YHat (:,:) {mustBeReal, mustBeNonnegative}
+    nv.W (:,:) {mustBeReal} = 1
 end
 arguments (Output)
-    H (:,:) double
+    H (:,:)
 end
-
 %{
         CALCULATE_HESSIAN Computes the Hessian matrix of the Gamma NLL.
     
@@ -35,7 +34,6 @@ end
            d/dk [ Gradient_P ] = d/dk [ -J' * W * k * R / mu^2 ]
            = -J' * W * R / mu^2
 %}
-
 k = p(end);
 Y = nv.Y(:);
 YHat = nv.YHat(:);
@@ -43,7 +41,9 @@ YHat(YHat < eps) = eps;
 W = nv.W(:);
 R = Y - YHat;
 n_sample = numel(Y);
-n_param = numel(p)-1;
+n_param = numel(p) - 1;
+J = nv.J;
+H_tensor = nv.H_tensor;
 
 % Ensure W matches dimension for broadcasting if it was scalar 1
 if isscalar(W) && n_sample > 1
@@ -52,18 +52,23 @@ end
 
 % --- H_pp (Parameter-Parameter Block) ---
 % 1. Gauss-Newton Term (Expected Hessian)
-% Weighting factor is W * k / YHat^2
-W_gn = diag(W .* k ./ (YHat.^2));
-H_pp_term1 = nv.J' * W_gn * nv.J;
+% Weighting factor is W * k / YHat^2 (memory-efficient element-wise scaling)
+W_gn = W .* k ./ (YHat.^2);
+H_pp_term1 = J' * (W_gn .* J);
 
 % 2. Newton Correction (Model curvature)
-H_pp_term2 = zeros(n_param);
-% d(Gradient_P)/d(YHat) = -(W * k * R) / YHat^2 (Derived from exact Hessian)
+% d(Gradient_P)/d(YHat) = -(W * k * R) / YHat^2
 dCost_dYhat = -(W .* k .* R) ./ (YHat.^2);
 
-for i = 1:n_sample
-    H_pp_term2 = H_pp_term2 + dCost_dYhat(i) * squeeze(nv.H_tensor(i, :, :));
-end
+% Flatten spatial dims of Hessian: (n_sample, n_param^2)
+H_flat = reshape(H_tensor, n_sample, n_param * n_param);
+
+% Perform weighted sum via matrix multiplication: (1 x n_sample) * (n_sample x P^2) -> (1 x P^2)
+H_weighted_flat = dCost_dYhat' * H_flat;
+
+% Reshape back to (n_param, n_param)
+H_pp_term2 = reshape(H_weighted_flat, n_param, n_param);
+
 H_pp = H_pp_term1 + H_pp_term2;
 
 % --- H_kk (Shape-Shape Block) ---
@@ -71,7 +76,7 @@ H_pp = H_pp_term1 + H_pp_term2;
 H_kk = sum(W .* (psi(1, k) - 1/k));
 
 % --- H_pk (Parameter-Shape Block) ---
-H_pk = -nv.J' * (W .* R ./ (YHat.^2));
+H_pk = -J' * (W .* R ./ (YHat.^2));
 
 % Assemble Matrix
 H = [H_pp,  H_pk; ...

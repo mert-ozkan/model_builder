@@ -9,7 +9,7 @@ arguments (Input)
 end
 
 arguments (Output)
-    nll (1,1) double
+    nll (1,1)
 end
 
 %{

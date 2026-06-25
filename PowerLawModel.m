@@ -1,17 +1,8 @@
 classdef PowerLawModel < ModelBuilder
     % PowerLawModel implements y = a * x^(-b) + c
     
-    properties (SetAccess = protected)
-        % Abstract property implementation
-        formula 
-        x 
-        y 
-        y_hat 
-    end
-    
     properties (Dependent)
         % Validation is inherited from ModelBuilder abstract properties
-        parameters 
         lower_bounds
         upper_bounds
     end
@@ -22,11 +13,9 @@ classdef PowerLawModel < ModelBuilder
     end
     
     methods
-        function self = PowerLawModel()
-            % Initialize symbolic variables
-            self.x = sym('x');
-            self.y = sym('y');
+        function self = PowerLawModel(varargin)
             
+            self=self@ModelBuilder(varargin{:});
             % Define parameters
             a = sym('a');
             b = sym('b');
@@ -36,17 +25,12 @@ classdef PowerLawModel < ModelBuilder
             assume(c > 0);
             
             % Define Formula
-            self.formula = a * (self.x .^ -b) + c;
+
             
-            % Pre-calculate y_hat symbolic expression (required by Abstract class)
-            self.y_hat = self.formula;
+            self.formula = a * (self.x .^ -b) + c;
+
         end
-        
-        function p = get.parameters(self)
-            % Order: [a, b, c]
-            p = [sym('a'), sym('b'), sym('c')];
-        end
-        
+                        
         % --- Bounds Getters/Setters ---
         
         function b = get.lower_bounds(self)

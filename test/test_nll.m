@@ -20,20 +20,21 @@ fprintf('=================================================================\n');
 
 % --- GAUSSIAN LOOP ---
 [p_gauss, se_gauss, iter_gauss] = deal(cell(1, n_lvl));
-parfor ii = 1:n_lvl
+for ii = 1:n_lvl
     sigma = gaussian_sigmas(ii);
     fprintf('\n--- Noise Level: Sigma = %.2f ---\n', sigma);
     
     % Instantiate Model
-    mdl = PowerLawModel();
+    mdl = PowerLawModel(useGPU=true);
     mdl.mute();
     % 1. Simulate Data
     y_obs = mdl.simulate(true_params, sigma, x_data); % Sigma=0 for clean
     
     % 2. Setup Minimizer
-    mdl.X = x_data;
-    mdl.Y = y_obs;
-    fitter = GaussianNLLMinimizer(mdl);
+    % mdl.X = x_data;
+    % mdl.Y = y_obs;
+    mdl.set(X = x_data, Y = y_obs);
+    fitter = NLLMinimizer(mdl, distribution='gamma', useGPU=true);
     
     % 3. Initial Guess
     p0 = fitter.estimate(x_data, y_obs);

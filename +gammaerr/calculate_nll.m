@@ -1,14 +1,14 @@
 function nll = calculate_nll(p, nv)
 
 arguments (Input)
-    p (1,:) double {mustBeReal}
-    nv.Y (:,:) double {mustBeReal, mustBeNonnegative}
-    nv.YHat (:,:) double {mustBeReal, mustBeNonnegative}
-    nv.W (:,:) double {mustBeReal, mustBeNonnegative} = 1
+    p (1,:) {mustBeReal}
+    nv.Y (:,:) {mustBeReal, mustBeNonnegative}
+    nv.YHat (:,:) {mustBeReal, mustBeNonnegative}
+    nv.W (:,:) {mustBeReal, mustBeNonnegative} = 1
 end
 
 arguments (Output)
-    nll (1,1) double
+    nll (1,1)
 end
 
 %{
