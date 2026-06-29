@@ -12,13 +12,28 @@ classdef NLLMinimizer < matlab.mixin.Copyable
     properties (Dependent)
 
         P % all params [modelP, hyperP]
-        hP % hyper params from the minimizer
-
-        n_hyper_param
+        N % nuisance param(s) from the minimizer (sigma for gauss, kappa for gamma)
+        
+        n_nuisance
         n_param
 
-        hyper_parameters
+        nuisance_parameters
         parameters
+
+        X
+        Y
+        W
+        YHat
+
+        X_
+        Y_
+        W_
+        P_
+        YHat_
+
+        aic
+        bic
+        r2
 
     end
     
@@ -30,13 +45,13 @@ classdef NLLMinimizer < matlab.mixin.Copyable
 
     properties (Access = protected)
 
-        hP_
+        N_        
 
     end
 
     properties (Access = protected)
 
-        hyper_parameters_ sym = sym('sigma')
+        nuisance_parameters_ sym = sym('sigma')
 
     end
 
@@ -72,11 +87,11 @@ classdef NLLMinimizer < matlab.mixin.Copyable
             p_inner_est = self.inner_model.estimate(x_data, y_data, varargin{:});
 
             % 2. Calculate Residuals
-            YHat = self.inner_model.predict(p_inner_est, X = x_data);
-            W = self.inner_model.W;
+            y_hat = self.inner_model.predict(p_inner_est, X = x_data);
+            w = self.inner_model.W;
 
             % 3. Estimate Nuisance Parameter (Delegated)
-            nuisance_est = self.dlib_.estimate_nuisance_parameter(y_data, YHat, W);
+            nuisance_est = self.dlib_.estimate_nuisance_parameter(y_data, y_hat, w);
 
             % 4. Combine
             p0 = [p_inner_est, nuisance_est];
@@ -183,48 +198,48 @@ classdef NLLMinimizer < matlab.mixin.Copyable
 
         end
 
-        function p = get.hyper_parameters(self)
+        function p = get.nuisance_parameters(self)
 
-            p = self.hyper_parameters_;
-
-        end
-
-        function p = get.hP(self)
-
-            p = self.hP_;
+            p = self.nuisance_parameters_;
 
         end
 
-        function set.hP(self, val)
+        function p = get.N(self)
 
-            assert(all(size(val) == size(self.hyper_parameters)),...
+            p = self.N_;
+
+        end
+
+        function set.N(self, val)
+
+            assert(all(size(val) == size(self.nuisance_parameters)),...
                 "Hyperparameters were attempted to an array of incompatible size.");
 
-            self.hP_ = val;
+            self.N_ = val;
 
         end
 
         function p = get.P(self)
 
-            p = [self.inner_model.P, self.hP];
+            p = [self.inner_model.P, self.N];
 
         end
 
-        function p = get.n_hyper_param(self)
+        function p = get.n_nuisance(self)
 
-            p = numel(self.hyper_parameters);
+            p = numel(self.nuisance_parameters);
 
         end
 
         function p = get.n_param(self)
 
-            p = self.inner_model.n_param + self.n_hyper_param;
+            p = self.inner_model.n_param + self.n_nuisance;
 
         end
 
         function p = get.parameters(self)
 
-            p = [self.inner_model.parameters, self.hyper_parameters];
+            p = [self.inner_model.parameters, self.nuisance_parameters];
         end
         
 
@@ -248,7 +263,7 @@ classdef NLLMinimizer < matlab.mixin.Copyable
             % This assignment triggers the on-demand computation engine
             % within the inner_model if the parameters have changed.
             self.inner_model.P = p(1:n_inner_params);
-            self.hP = p((n_inner_params+1):end);
+            self.N = p((n_inner_params+1):end);
         end
 
         function varargout = convertIfGPU_(self, varargin)
@@ -284,12 +299,12 @@ classdef NLLMinimizer < matlab.mixin.Copyable
                 case {'gauss', 'gaussian', 'normal'}
 
                     ns = 'gausserr';
-                    self.hyper_parameters_ = sym('sigma');
+                    self.nuisance_parameters_ = sym('sigma');
 
                 case 'gamma'
 
                     ns = 'gammaerr';
-                    self.hyper_parameters_ = sym('kappa');
+                    self.nuisance_parameters_ = sym('kappa');
 
             end
 

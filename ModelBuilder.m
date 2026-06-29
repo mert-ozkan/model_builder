@@ -9,9 +9,11 @@ classdef ModelBuilder < matlab.mixin.Copyable
         formula sym % The main symbolic function for the model
     end
 
-    properties (Abstract, Dependent)
+    properties (Dependent)
         lower_bounds (1,:) double % Lower bounds for parameters
         upper_bounds (1,:) double % Upper bounds for parameters
+        lb (1,:) % lower
+        ub (1,:) % upper parameter bound        
     end
   
     properties
@@ -37,6 +39,11 @@ classdef ModelBuilder < matlab.mixin.Copyable
         J_ (:,:) = []
         H_tensor_ (:,:,:) = []
         G_ (:,1) = []
+
+        licX (:,:) double = [] % linear inequality constraints, relationship mat, n_param x n_param
+        licY (:,1) double = [] % licX * P <= licY
+        lecX (:,:) double = [] % linear equality constraint, relationship mat
+        lecY (:,1) double = [] % lecX * P == lecY
 
     end
 
@@ -70,6 +77,8 @@ classdef ModelBuilder < matlab.mixin.Copyable
         null_vec_ = sym('null') % to preserve the shape of hessian and jacobian tensors
         data_size_ double {mustBeInteger, mustBePositive}
         n_param_ double {mustBeInteger, mustBePositive}
+        lb_
+        ub_
         
     end
 
@@ -97,6 +106,8 @@ classdef ModelBuilder < matlab.mixin.Copyable
                 pv.n_param {mustBeInteger, mustBePositive}
 
             end
+
+            assert(~isfield(pv, 'n_param') || isempty(fml), 'Either set n_param or model formula, NOT BOTH!')
 
             self.useGPU = pv.useGPU;
             self.cache = pv.cache;
